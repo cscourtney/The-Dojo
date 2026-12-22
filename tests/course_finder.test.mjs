@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {courseURL, matchCourseIndex} from '../next/js/course-finder.js';
+import {COURSE_HEADERS,courseURL, initCourseFinder, matchCourseIndex} from '../next/js/course-finder.js';
 const source_url='https://example.org/catalog/course';
 const row=(over={})=>({lesson_id:'seated',segment:'Butterfly hook sweep',position:'butterfly guard',opponent_posture:'low (study branch)',technique_type:'control; sweep; back take',evidence_level:'Publisher outline',access_status:'Cataloged purchase',source_url,...over});
 test('groups and gives both study postures, labels retained; unrelated guard excluded',()=>{
@@ -57,4 +57,52 @@ test('awaiting or unverified access is visible but never a recommendation',()=>{
  const r=matchCourseIndex(rows,'butterfly');
  assert.equal(r.matches.length,rows.length);
  assert.deepEqual(r.top.map(m=>m.id),['public']);
+});
+
+const contrastingRows=[
+ row({lesson_id:'low-sweep'}),
+ row({lesson_id:'low-entry',segment:'Butterfly guard pummel',technique_type:'entry'}),
+ row({lesson_id:'standing-entry',segment:'Butterfly to X-Guard',technique_type:'entry',opponent_posture:'standing (study branch)',start_time:'35:37'}),
+ row({lesson_id:'standing-sweep',segment:'Butterfly sweep with elevated partner',technique_type:'sweep',opponent_posture:'standing'})
+];
+test('an explicit posture and technique constrain the shortlist, not the browseable matches',()=>{
+ const r=matchCourseIndex(contrastingRows,'butterfly sweep when they stay low');
+ assert.deepEqual(r.top.map(m=>m.id),['low-sweep']);
+ assert.equal(r.matches.length,4);
+ assert.ok(r.groups.some(g=>g.posture==='Standing opponent'&&g.type==='Entry / transition'));
+ assert.deepEqual(matchCourseIndex(contrastingRows,'butterfly entry against standing opponents').top.map(m=>m.id),['standing-entry']);
+ assert.deepEqual(new Set(matchCourseIndex(contrastingRows,'butterfly sweep').top.map(m=>m.id)),new Set(['low-sweep','standing-sweep']));
+ assert.deepEqual(new Set(matchCourseIndex(contrastingRows,'butterfly when they stay low').top.map(m=>m.id)),new Set(['low-sweep','low-entry']));
+ assert.deepEqual(matchCourseIndex(contrastingRows.filter(m=>m.lesson_id!=='low-sweep'),'butterfly sweep when they stay low').top,[]);
+});
+test('an explicit exclusion does not promote or list the excluded topic and keeps SLX distinct',()=>{
+ const rows=[...contrastingRows,row({lesson_id:'single',segment:'Butterfly to single-leg X',technique_type:'entry'})];
+ for(const query of ['butterfly but not X-guard','butterfly excluding X-guard']){
+  const r=matchCourseIndex(rows,query);
+  assert.ok(r.matches.some(m=>m.id==='single'));
+  assert.ok(r.matches.some(m=>m.id==='low-sweep'));
+  assert.ok(r.matches.every(m=>m.id!=='standing-entry'));
+ }
+});
+test('Class Prep submit renders the focused picks and preserves alternate grouped results',async()=>{
+ const node=tag=>({tag,className:'',textContent:'',children:[],append(...children){this.children.push(...children);},replaceChildren(){this.children=[];}});
+ const ids=Object.fromEntries(['form','query','status','results'].map(id=>['course-finder-'+id,node(id)]));
+ const form=ids['course-finder-form'],input=ids['course-finder-query'],output=ids['course-finder-results'];
+ const button=node('button'),order=[];
+ form.querySelector=()=>button;
+ form.addEventListener=(event,handler)=>{assert.equal(event,'submit');form.submit=handler;};
+ const oldDocument=globalThis.document;
+ globalThis.document={createElement:node,getElementById:id=>ids[id]};
+ try{
+  initCourseFinder({authorize:async()=>{order.push('authorize');},readIndex:async()=>{order.push('read');return {headerKeys:COURSE_HEADERS,rows:contrastingRows};}});
+  input.value='butterfly sweep when they stay low';
+  await form.submit({preventDefault:()=>{order.push('prevent default');}});
+  assert.deepEqual(order,['prevent default','authorize','read']);
+  assert.equal(output.children[0].textContent,'Start here');
+  assert.equal(output.children[1].children[0].textContent,'Butterfly hook sweep');
+  assert.equal(output.children[2].tag,'details');
+  assert.equal(output.children[2].children[0].textContent,'All matches (4)');
+  assert.equal(button.disabled,false);
+  assert.equal(input.readOnly,false);
+ }finally{globalThis.document=oldDocument;}
 });

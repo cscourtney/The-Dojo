@@ -74,12 +74,18 @@ export function courseURL(value){
  }catch{return null;}
 }
 export function matchCourseIndex(rows, query){
- const terms=tokens(query),anchors=topicNames(query),requested=facets(query);
+ // An explicit trailing exclusion is not a positive topic or a scoring term.
+ const [positive,...exclusions]=val(query).split(/\s+(?:but\s+not|not|without|excluding|except(?:\s+for)?)\s+/i);
+ const excludedTopics=exclusions.flatMap(topicNames),excludedFacets=exclusions.flatMap(facets);
+ const terms=tokens(positive),anchors=topicNames(positive),requested=facets(positive);
+ // "Seated guard" is the student's position, not necessarily the opponent's.
+ const wantedPostures=postures(norm(positive).replace(/\b(?:seated|sitting) guard\b|\bboth\b/g,' ')).filter(p=>p!=='other');
+ const wantedTypes=types(positive).filter(t=>t!=='other');
  const plainTerms=terms.filter(t=>!BUFFER_WORDS.has(t));
- const pathParts=anchors.length===2&&!/\b(?:or|and|versus|vs)\b/.test(norm(query))
-  ? query.match(/^\s*(.*?)\s+(?:to|into)\s+(.+?)\s*$/i) : null;
+ const pathParts=anchors.length===2&&!/\b(?:or|and|versus|vs)\b/.test(norm(positive))
+  ? positive.match(/^\s*(.*?)\s+(?:to|into)\s+(.+?)\s*$/i) : null;
  const strictPath=!!pathParts&&topicNames(pathParts[1]).length>0&&topicNames(pathParts[2]).length>0;
- const requestedTime=val(query).match(/\b\d{1,3}:\d{2}(?::\d{2})?\b/)?.[0]||'';
+ const requestedTime=positive.match(/\b\d{1,3}:\d{2}(?::\d{2})?\b/)?.[0]||'';
  if(!terms.length&&!requestedTime)return {matches:[],groups:[],top:[]};
  const seen=new Set();
  const matches=rows.flatMap(row=>{
@@ -90,6 +96,7 @@ export function matchCourseIndex(rows, query){
   const broad=tokens([row.course,row.instructor,row.opponent_posture,row.technique_type,row.gi_no_gi,row.teaching_summary].join(' '));
   const hits=terms.filter(t=>important.includes(t)||broad.includes(t));
   const foundTopics=topicNames(primary), foundFacets=facets([primary,row.technique_type].join(' '));
+  if(excludedTopics.some(t=>foundTopics.includes(t))||excludedFacets.some(t=>foundFacets.includes(t)))return [];
   const anchorHits=anchors.filter(t=>foundTopics.includes(t));
   const facetHits=requested.filter(t=>foundFacets.includes(t));
   const timeHit=!!requestedTime&&val(row.start_time)===requestedTime;
@@ -107,10 +114,12 @@ export function matchCourseIndex(rows, query){
   return results.length?[{posture,type,results}]:[];
  }));
  // Never present unreviewed or unlinked rows as a top pick.
- const candidates=matches.filter(m=>m.rank>=2&&m.href&&accessReady(m.row.access_status));
+ const candidates=matches.filter(m=>m.rank>=2&&m.href&&accessReady(m.row.access_status)&&
+  (!wantedPostures.length||m.postures.some(p=>wantedPostures.includes(p)))&&
+  (!wantedTypes.length||m.types.some(t=>wantedTypes.includes(t))));
  const top=candidates.slice(0,1);
  if(top.length){
-  const other=top[0].postures.length===1&&top[0].postures[0]!=='other'
+  const other=wantedPostures.length!==1&&top[0].postures.length===1&&top[0].postures[0]!=='other'
    ? candidates.slice(1).find(m=>m.postures.some(p=>p!=='other'&&!top[0].postures.includes(p))) : null;
   if(other||candidates[1])top.push(other||candidates[1]);
  }
