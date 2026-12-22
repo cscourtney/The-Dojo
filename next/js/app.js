@@ -1,3 +1,4 @@
+import {initCourseFinder} from './course-finder.js?v=1';
 import {parseCourseGuides,mergeCourseGuides,guideBundle} from './course-guides.js?v=23';
 import {Sensei} from './sensei.js?v=22';
 import {validateReferenceNotes} from './course-references.js?v=22';
@@ -125,6 +126,7 @@ const privateLessons=new PrivateLessons({getSnapshot:()=>snapshots.privates,auth
 const journalEditor=new JournalEditor({host:$('journal-edit-host'),authorize:ensureAccess,isPending:id=>queue.some(entry=>entry.id===id),onBusy:value=>{busy=value;controls();},onNotice:status,onSave:async change=>{const updated=await updateJournalEntry(change);for(const [tab,snapshot]of Object.entries(updated)){snapshots[tab]=snapshot;await write('mirror-'+tab,snapshot);}cached=false;render();}});
 $('recent-list').onclick=event=>{const button=event.target.closest('[data-edit-entry]');if(!button||busy)return;const row=snapshots.data?.rows.find(row=>row.id===button.dataset.editEntry);if(row)journalEditor.open(row).catch(error=>status(error.message,true));};
 const strategyMap=new StrategyMap({viewport:$('map-viewport'),holder:$('map-holder'),select:$('map-position'),zoomIn:$('map-in'),zoomOut:$('map-out'),fit:$('map-fit'),onSelect:key=>{location.hash='strategy/'+encodeURIComponent(key);}});
+initCourseFinder({authorize:ensureAccess,readIndex:()=>readTab('course_index')});
 const playback=new PrepPlayback({state:$('prep-playback'),play:$('prep-play'),pause:$('prep-pause'),stop:$('prep-stop')});
 function render(){
  libraryEditor.update(view,selected);organizationEditor.update();
