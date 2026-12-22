@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {courseURL, matchCourseIndex} from '../next/js/course-finder.js';
 const source_url='https://example.org/catalog/course';
-const row=(over={})=>({lesson_id:'seated',segment:'Butterfly hook sweep',position:'butterfly guard',opponent_posture:'low (study branch)',technique_type:'control; sweep; back take',evidence_level:'Publisher outline',source_url,...over});
+const row=(over={})=>({lesson_id:'seated',segment:'Butterfly hook sweep',position:'butterfly guard',opponent_posture:'low (study branch)',technique_type:'control; sweep; back take',evidence_level:'Publisher outline',access_status:'Cataloged purchase',source_url,...over});
 test('groups and gives both study postures, labels retained; unrelated guard excluded',()=>{
  const rows=[row(),row({lesson_id:'standing',segment:'Butterfly to single-leg X',opponent_posture:'standing (study branch)',technique_type:'entry; sweep'}),row({lesson_id:'other',segment:'Closed guard sweep',position:'closed guard'})];
  const r=matchCourseIndex(rows,'butterfly guard');
@@ -48,4 +48,13 @@ test('distinguishes full X from SLX, exact times, and unproven transitions in ca
  assert.deepEqual(matchCourseIndex(rows,'35:37').matches.map(m=>m.id),['full','catalog']);
  assert.deepEqual(matchCourseIndex(rows,'35:37').top.map(m=>m.id),['full']);
  assert.deepEqual(matchCourseIndex(rows,'SLX').matches.map(m=>m.id),['single']);
+});
+
+test('awaiting or unverified access is visible but never a recommendation',()=>{
+ const labels=['Awaiting access','Playback not verified','Pending confirmation','Unavailable','Unknown',''];
+ const rows=labels.map((access_status,i)=>row({lesson_id:'blocked-'+i,access_status}));
+ rows.push(row({lesson_id:'public',access_status:'Public'}));
+ const r=matchCourseIndex(rows,'butterfly');
+ assert.equal(r.matches.length,rows.length);
+ assert.deepEqual(r.top.map(m=>m.id),['public']);
 });
