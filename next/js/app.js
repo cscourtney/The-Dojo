@@ -1,4 +1,4 @@
-import {initCourseFinder} from './course-finder.js?v=2';
+import {initCourseFinder} from './course-finder.js?v=3';
 import {parseCourseGuides,mergeCourseGuides,guideBundle} from './course-guides.js?v=23';
 import {Sensei} from './sensei.js?v=22';
 import {validateReferenceNotes} from './course-references.js?v=22';
