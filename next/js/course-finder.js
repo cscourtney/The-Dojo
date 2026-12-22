@@ -1,5 +1,7 @@
 // Read-only search of the private course_index sheet. No AI call.
 export const COURSE_HEADERS = ['lesson_id','instructor','course','volume','chapter','segment','start_time','end_time','gi_no_gi','position','opponent_posture','technique_type','search_terms','teaching_summary','evidence_level','source_url','access_status'];
+export const REVIEWED_HEADERS = ['source_id','course_id','instructor','course','volume','player_chapter','chapter','gi_no_gi','position','opponent_posture','technique_type','teaching_summary','evidence_level','verified_start','source_url'];
+const PARTIAL_REVIEW = 'ai reviewed machine transcript samples audio video not verified';
 const STOP = new Set('a an and as at class for from how in is lesson me my of on or please the this to using versus vs want what when with work working'.split(' '));
 const labels = {standing:'Standing opponent', seated:'Seated / kneeling / low opponent', other:'Posture not specified'};
 const kinds = {entry:'Entry / transition', sweep:'Sweep', submission:'Submission', other:'Other / not specified'};
@@ -33,6 +35,7 @@ const facets = value => FACETS.filter(([,pattern])=>pattern.test(norm(value))).m
 const BUFFER_WORDS = new Set('open full guard standing seated sitting kneeling low opponent opponents sweep submission entry gi nogi transition drill drills options attacks attack both all lists list potential partner side competitive useful best recommendations recommend practical'.split(' '));
 function evidenceRank(value){
  const s=norm(value);
+ if(s===PARTIAL_REVIEW)return 3;
  if(/time unverified/.test(s)&&/locator/.test(s))return 1;
  if(/unverified|unreviewed|not verified|machine transcript|transcript only|draft|uncertain/.test(s))return 0;
  if(/video|visually|watched|direct review/.test(s))return 4;
@@ -73,6 +76,44 @@ export function courseURL(value){
   return url.href;
  }catch{return null;}
 }
+// Overlay only a unique publisher row with the same instructor, course, volume
+// and chapter title, or the same verified start. Never guess from partial names.
+export function mergeReviewedLessons(indexRows, snapshot){
+ const missing=REVIEWED_HEADERS.filter(h=>!(snapshot.headerKeys||snapshot.headers||[]).includes(h));
+ if(missing.length)throw Error('Reviewed lessons is missing expected columns: '+missing.join(', ')+'.');
+ const grouped=new Map(),consumed=new Set(),ids=new Set();
+ const courseKey=r=>[r.instructor,r.course].map(norm).join('|');
+ const volume=r=>norm(r.volume).replace(/^volume /,'');
+ const title=r=>norm(r.segment||r.chapter);
+ for(const [i,r] of indexRows.entries()){
+  const key=courseKey(r);
+  if(!grouped.has(key))grouped.set(key,[]);
+  grouped.get(key).push({r,i});
+ }
+ const reviewed=snapshot.rows.flatMap(r=>{
+  const id=val(r.source_id);
+  if(!id||ids.has(id)||!val(r.chapter)||!val(r.course)||!val(r.instructor))return [];
+  ids.add(id);
+  const rawTime=val(r.verified_start);
+  const start=/^(?:\d{1,3}:)?\d{1,3}:[0-5]\d$/.test(rawTime)?rawTime:'';
+  const sameCourse=grouped.get(courseKey(r))||[];
+  const exact=sameCourse.filter(({r:base})=>volume(r)&&volume(r)===volume(base)&&
+   (title(r)===title(base)||(start&&start===val(base.start_time))));
+  const hit=exact.length===1&&!consumed.has(exact[0].i)?exact[0]:null;
+  if(hit)consumed.add(hit.i);
+  const base=hit?.r??{};
+  return [{
+   ...base,...r,lesson_id:'reviewed:'+id,chapter:r.chapter,segment:'',
+   position:r.position||base.position,opponent_posture:r.opponent_posture||base.opponent_posture,
+   technique_type:r.technique_type||base.technique_type,gi_no_gi:r.gi_no_gi||base.gi_no_gi,
+   search_terms:[base.search_terms,base.segment].filter(Boolean).join(' '),
+   start_time:start,end_time:'',source_url:courseURL(r.source_url)?r.source_url:base.source_url,
+   access_status:r.access_status||base.access_status
+  }];
+ });
+ return [...indexRows.filter((_,i)=>!consumed.has(i)),...reviewed];
+}
+
 export function matchCourseIndex(rows, query){
  // An explicit trailing exclusion is not a positive topic or a scoring term.
  const [positive,...exclusions]=val(query).split(/\s+(?:but\s+not|not|without|excluding|except(?:\s+for)?)\s+/i);
@@ -128,17 +169,17 @@ export function matchCourseIndex(rows, query){
 const el=(tag,text)=>{const node=document.createElement(tag);if(text)node.textContent=text;return node;};
 function card(match){
  const {row,title,href}=match;const box=el('article');box.className='session';
- const subtitle=[row.instructor,row.course,row.volume&&'Volume '+row.volume,row.chapter&&row.chapter!==title&&row.chapter].filter(Boolean).join(' · ');
+ const subtitle=[row.instructor,row.course,row.volume&&'Volume '+row.volume,row.player_chapter&&('Player chapter '+row.player_chapter),row.chapter&&row.chapter!==title&&row.chapter].filter(Boolean).join(' · ');
  box.append(el('h4',title),el('p',subtitle));
  const start=val(row.start_time),end=val(row.end_time);
- const range=start?(end?start+'–'+end:start):'';
+ const range=start?(end?start+'–'+end:start):(norm(row.evidence_level)===PARTIAL_REVIEW?'Start time not verified':'');
  box.append(el('p',[range,row.gi_no_gi,row.opponent_posture,row.technique_type,row.evidence_level||'Evidence not labeled',row.access_status||'Access not verified'].filter(Boolean).join(' · ')));
  if(val(row.teaching_summary))box.append(el('p',row.teaching_summary));
  if(href){const link=el('a','Open indexed source');link.href=href;link.target='_blank';link.rel='noopener noreferrer';box.append(link);}
  else box.append(el('p','No valid lesson or course link is recorded for this row.'));
  return box;
 }
-export function initCourseFinder({authorize,readIndex}){
+export function initCourseFinder({authorize,readIndex,readReviewed}){
  const form=document.getElementById('course-finder-form'), input=document.getElementById('course-finder-query'), status=document.getElementById('course-finder-status'), output=document.getElementById('course-finder-results');
  if(!form||!input||!status||!output)return;
  const button=form.querySelector('button');
@@ -150,11 +191,21 @@ export function initCourseFinder({authorize,readIndex}){
   status.textContent='Reading the private course index from Google Sheets…';
   try{
    await authorize();
-   const snapshot=await readIndex();
+   const [baseline,supplement]=await Promise.allSettled([
+    Promise.resolve().then(readIndex),
+    readReviewed?Promise.resolve().then(readReviewed):Promise.resolve(null)
+   ]);
+   if(baseline.status==='rejected')throw baseline.reason;
+   const snapshot=baseline.value;
    const missing=COURSE_HEADERS.filter(h=>!(snapshot.headerKeys||snapshot.headers||[]).includes(h));
    if(missing.length)throw Error('The course index is missing expected columns: '+missing.join(', ')+'.');
-   const results=matchCourseIndex(snapshot.rows,query);
-   status.textContent=results.matches.length+' matching lesson'+(results.matches.length===1?'':'s')+' across '+snapshot.rows.length+' indexed rows. This searches the private index, not your entire subscription account.';
+   let rows=snapshot.rows,reviewedUnavailable=supplement.status==='rejected';
+   if(supplement.status==='fulfilled'&&supplement.value){
+    try{rows=mergeReviewedLessons(rows,supplement.value);}
+    catch{reviewedUnavailable=true;}
+   }
+   const results=matchCourseIndex(rows,query);
+   status.textContent=results.matches.length+' matching lesson'+(results.matches.length===1?'':'s')+' across '+rows.length+' indexed rows. This searches the private index, not your entire subscription account.'+(reviewedUnavailable?' Reviewed lesson notes could not be loaded; results are from the course index only.':'');
    if(!results.matches.length){output.append(el('p','No matching lessons are indexed yet. Try a shorter topic.'));return;}
    if(results.top.length){output.append(el('h3','Start here'),...results.top.map(card));}
    else output.append(el('p','No linked, ranked picks yet. Review the indexed matches below.'));

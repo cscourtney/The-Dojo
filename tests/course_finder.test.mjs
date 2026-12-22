@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {COURSE_HEADERS,courseURL, initCourseFinder, matchCourseIndex} from '../next/js/course-finder.js';
+import {COURSE_HEADERS,REVIEWED_HEADERS,courseURL, initCourseFinder, matchCourseIndex,mergeReviewedLessons} from '../next/js/course-finder.js';
 const source_url='https://example.org/catalog/course';
 const row=(over={})=>({lesson_id:'seated',segment:'Butterfly hook sweep',position:'butterfly guard',opponent_posture:'low (study branch)',technique_type:'control; sweep; back take',evidence_level:'Publisher outline',access_status:'Cataloged purchase',source_url,...over});
 test('groups and gives both study postures, labels retained; unrelated guard excluded',()=>{
@@ -84,25 +84,56 @@ test('an explicit exclusion does not promote or list the excluded topic and keep
   assert.ok(r.matches.every(m=>m.id!=='standing-entry'));
  }
 });
-test('Class Prep submit renders the focused picks and preserves alternate grouped results',async()=>{
+test('Class Prep submit renders focused picks, reviewed notes and failure fallback',async()=>{
  const node=tag=>({tag,className:'',textContent:'',children:[],append(...children){this.children.push(...children);},replaceChildren(){this.children=[];}});
  const ids=Object.fromEntries(['form','query','status','results'].map(id=>['course-finder-'+id,node(id)]));
  const form=ids['course-finder-form'],input=ids['course-finder-query'],output=ids['course-finder-results'];
- const button=node('button'),order=[];
+ const button=node('button'),order=[];let failure=false;
  form.querySelector=()=>button;
  form.addEventListener=(event,handler)=>{assert.equal(event,'submit');form.submit=handler;};
  const oldDocument=globalThis.document;
  globalThis.document={createElement:node,getElementById:id=>ids[id]};
  try{
-  initCourseFinder({authorize:async()=>{order.push('authorize');},readIndex:async()=>{order.push('read');return {headerKeys:COURSE_HEADERS,rows:contrastingRows};}});
+  initCourseFinder({authorize:async()=>{order.push('authorize');},readIndex:async()=>{order.push('read');return {headerKeys:COURSE_HEADERS,rows:contrastingRows};},readReviewed:async()=>{
+   order.push('reviewed');if(failure)throw Error('Temporary failure');
+   return {headerKeys:REVIEWED_HEADERS,rows:[reviewed({chapter:'Additional sample',position:'side control'})]};
+  }});
   input.value='butterfly sweep when they stay low';
   await form.submit({preventDefault:()=>{order.push('prevent default');}});
-  assert.deepEqual(order,['prevent default','authorize','read']);
+  assert.deepEqual(order,['prevent default','authorize','read','reviewed']);
   assert.equal(output.children[0].textContent,'Start here');
   assert.equal(output.children[1].children[0].textContent,'Butterfly hook sweep');
   assert.equal(output.children[2].tag,'details');
   assert.equal(output.children[2].children[0].textContent,'All matches (4)');
   assert.equal(button.disabled,false);
   assert.equal(input.readOnly,false);
+  assert.match(ids['course-finder-status'].textContent,/across 5 indexed rows/);
+  failure=true;
+  await form.submit({preventDefault:()=>{}});
+  assert.match(ids['course-finder-status'].textContent,/Reviewed lesson notes could not be loaded/);
+  assert.equal(output.children[1].children[0].textContent,'Butterfly hook sweep');
  }finally{globalThis.document=oldDocument;}
+});
+
+const reviewedEvidence='AI reviewed machine-transcript samples; audio/video not verified';
+const reviewed=(over={})=>({source_id:'101',course_id:'01',instructor:'Synthetic coach',course:'Synthetic course',volume:'Volume 2',player_chapter:'8',chapter:'Butterfly hook sweep',opponent_posture:'low',technique_type:'sweep',teaching_summary:'Move weight onto the hook',evidence_level:reviewedEvidence,verified_start:'',source_url,access_status:'Cataloged purchase',...over});
+test('reviewed notes replace only an exact publisher locator and do not inherit unverified times',()=>{
+ const base=row({instructor:'Synthetic coach',course:'Synthetic course',volume:'2',start_time:'35:37'});
+ const dupe=row({lesson_id:'other-course',instructor:'Synthetic coach',course:'A different course',volume:'2'});
+ const merged=mergeReviewedLessons([base,dupe],{headers:REVIEWED_HEADERS,rows:[reviewed(),reviewed()]});
+ assert.deepEqual(merged.map(r=>r.lesson_id),['other-course','reviewed:101']);
+ const match=matchCourseIndex(merged,'butterfly sweep').top[0];
+ assert.equal(match.id,'reviewed:101');
+ assert.equal(match.row.start_time,'');
+ assert.equal(match.row.player_chapter,'8');
+ assert.equal(match.row.evidence_level,reviewedEvidence);
+ assert.match(match.row.teaching_summary,/weight/);
+});
+test('chapter identity never guesses with an ambiguous publisher locator; validated time is optional',()=>{
+ const duplicated=['a','b'].map(lesson_id=>row({instructor:'Synthetic coach',course:'Synthetic course',volume:'2',lesson_id}));
+ const merged=mergeReviewedLessons(duplicated,{headers:REVIEWED_HEADERS,rows:[reviewed({verified_start:'1:05:37'}),reviewed({source_id:'102',chapter:'B',verified_start:'not verified'})]});
+ assert.deepEqual(merged.map(r=>r.lesson_id),['a','b','reviewed:101','reviewed:102']);
+ assert.equal(merged[2].start_time,'1:05:37');
+ assert.equal(merged[3].start_time,'');
+ assert.throws(()=>mergeReviewedLessons(duplicated,{headers:['source_id'],rows:[]}),/missing expected columns/);
 });

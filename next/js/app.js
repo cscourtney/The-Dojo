@@ -1,4 +1,4 @@
-import {initCourseFinder} from './course-finder.js?v=4';
+import {initCourseFinder} from './course-finder.js?v=5';
 import {parseCourseGuides,mergeCourseGuides,guideBundle} from './course-guides.js?v=23';
 import {Sensei} from './sensei.js?v=22';
 import {validateReferenceNotes} from './course-references.js?v=22';
@@ -11,7 +11,7 @@ import {makeBookModel,notebookHTML} from './book-model.js?v=23';
 import {StrategyMap} from './strategy-map.js?v=12';
 import {renderPrep,renderSearch,renderResources,PrepPlayback,sourceLink} from './workspace-tools.js?v=22';
 import {read,write,remove,writeBatch} from './store.js';
-import {connect,disconnect,accessToken,ensureAccess,readTab,readWorkbook,syncEntry,syncLibraryEntry,readOrganization,setupOrganization,saveOrganizationRecord,inspectPendingEntry,readPrivates,syncPrivateLesson,repairTechniqueHeaders,TECHNIQUE_HEADERS,updateJournalEntry} from './sheets.js?v=18';
+import {SHEET_ID,connect,disconnect,accessToken,ensureAccess,readTab,readWorkbook,syncEntry,syncLibraryEntry,readOrganization,setupOrganization,saveOrganizationRecord,inspectPendingEntry,readPrivates,syncPrivateLesson,repairTechniqueHeaders,TECHNIQUE_HEADERS,updateJournalEntry} from './sheets.js?v=18';
 import {FIELDS,POSITIONS,MAP_NODES,newDraft,localToday,techniqueName,positionKey,canonicalMapKey} from './journal.js?v=12';
 import {renderJournal,renderKnowledge,techniqueKey} from './views.js?v=18';
 const $=id=>document.getElementById(id);
@@ -126,7 +126,10 @@ const privateLessons=new PrivateLessons({getSnapshot:()=>snapshots.privates,auth
 const journalEditor=new JournalEditor({host:$('journal-edit-host'),authorize:ensureAccess,isPending:id=>queue.some(entry=>entry.id===id),onBusy:value=>{busy=value;controls();},onNotice:status,onSave:async change=>{const updated=await updateJournalEntry(change);for(const [tab,snapshot]of Object.entries(updated)){snapshots[tab]=snapshot;await write('mirror-'+tab,snapshot);}cached=false;render();}});
 $('recent-list').onclick=event=>{const button=event.target.closest('[data-edit-entry]');if(!button||busy)return;const row=snapshots.data?.rows.find(row=>row.id===button.dataset.editEntry);if(row)journalEditor.open(row).catch(error=>status(error.message,true));};
 const strategyMap=new StrategyMap({viewport:$('map-viewport'),holder:$('map-holder'),select:$('map-position'),zoomIn:$('map-in'),zoomOut:$('map-out'),fit:$('map-fit'),onSelect:key=>{location.hash='strategy/'+encodeURIComponent(key);}});
-initCourseFinder({authorize:ensureAccess,readIndex:()=>readTab('course_index')});
+const focusURL=new URL('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(SHEET_ID)+'/edit');
+focusURL.hash='gid=1820476137';
+$('course-finder-class-focus').href=focusURL.href;
+initCourseFinder({authorize:ensureAccess,readIndex:()=>readTab('course_index'),readReviewed:()=>readTab('reviewed_lessons')});
 const playback=new PrepPlayback({state:$('prep-playback'),play:$('prep-play'),pause:$('prep-pause'),stop:$('prep-stop')});
 function render(){
  libraryEditor.update(view,selected);organizationEditor.update();
