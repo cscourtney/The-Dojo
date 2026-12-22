@@ -41,6 +41,11 @@ function evidenceRank(value){
  if(/official|publish|outline|toc|chapter|index|catalog|title/.test(s))return 2;
  return 0;
 }
+function accessReady(value){
+ const label=norm(value);
+ if(/\b(?:awaiting|unverified|not verified|not confirmed|unknown|unavailable|locked|not purchased|not subscribed|not playable|expired|pending|unconfirmed|unconfirmed access)\b/.test(label))return false;
+ return /\b(?:public|cataloged purchase|owned|purchased|subscribed|verified|confirmed|playable)\b/.test(label);
+}
 function postures(value){
  const s=norm(value),p=[];
  if(/\b(?:standing|upright|on feet|on their feet)\b/.test(s))p.push('standing');
@@ -102,7 +107,7 @@ export function matchCourseIndex(rows, query){
   return results.length?[{posture,type,results}]:[];
  }));
  // Never present unreviewed or unlinked rows as a top pick.
- const candidates=matches.filter(m=>m.rank>=2&&m.href);
+ const candidates=matches.filter(m=>m.rank>=2&&m.href&&accessReady(m.row.access_status));
  const top=candidates.slice(0,1);
  if(top.length){
   const other=top[0].postures.length===1&&top[0].postures[0]!=='other'
