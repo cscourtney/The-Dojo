@@ -6,11 +6,38 @@ const kinds = {entry:'Entry / transition', sweep:'Sweep', submission:'Submission
 const val = value => String(value ?? '').trim();
 const norm = value => val(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/\b(?:slx|single[\s-]+leg[\s-]+x)\b/g,' single leg x ').replace(/\bno[\s-]*gi\b/g,' nogi ').replace(/[^a-z0-9]+/g,' ').trim();
 const tokens = value => [...new Set(norm(value).split(' ').filter(w=>w.length>1&&!STOP.has(w)).map(w=>w.replace(/(?:sweeps|sweeping)$/, 'sweep').replace(/^entries$/, 'entry').replace(/^submissions$/, 'submission')))];
+const TOPICS = [
+ ['single-leg-x',/\b(?:single leg x|ashi garami|straight ashi)\b/g],
+ ['x-guard',/\b(?:full x(?: guard)?|x guard)\b/g],
+ ['shin-to-shin',/\bshin(?: to)? shin\b/g],
+ ['half-butterfly',/\b(?:half butterfly|butterfly half)\b/g],
+ ['butterfly',/\bbutterfly\b/g],['spider',/\bspider\b/g],
+ ['lasso',/\blasso\b/g],['octopus',/\boctopus\b/g],
+ ['de-la-riva',/\b(?:de la riva|dlr)\b/g],
+ ['k-guard',/\bk guard\b/g],['closed-guard',/\bclosed guard\b/g],
+ ['half-guard',/\bhalf guard\b/g],['seated-guard',/\b(?:seated|sit up) guard\b/g]
+];
+function topicNames(value){
+ let s=norm(value);const matches=[];
+ for(const [name,re] of TOPICS){s=s.replace(re,()=>{matches.push(name);return ' ';});}
+ return [...new Set(matches)];
+}
+const FACETS = [
+ ['armbar',/\b(?:armbar|arm bar|juji gatame)s?\b/],
+ ['triangle',/\btriangles?\b/],['omoplata',/\bomoplatas?\b/],
+ ['kimura',/\bkimuras?\b/],['guillotine',/\bguillotines?\b/],
+ ['back take',/\b(?:back takes?|take the back|taking the back)\b/],
+ ['leg lock',/\b(?:leg locks?|ankle locks?|heel hooks?)\b/]
+];
+const facets = value => FACETS.filter(([,pattern])=>pattern.test(norm(value))).map(([name])=>name);
+const BUFFER_WORDS = new Set('open full guard standing seated sitting kneeling low opponent opponents sweep submission entry gi nogi transition drill drills options attacks attack both all lists list potential partner side competitive useful best recommendations recommend practical'.split(' '));
 function evidenceRank(value){
  const s=norm(value);
+ if(/time unverified/.test(s)&&/locator/.test(s))return 1;
  if(/unverified|unreviewed|not verified|machine transcript|transcript only|draft|uncertain/.test(s))return 0;
  if(/video|visually|watched|direct review/.test(s))return 4;
  if(/reviewed|verified transcript|official lesson|first hand/.test(s))return 3;
+ if(/locator|time unverified/.test(s))return 1;
  if(/official|publish|outline|toc|chapter|index|catalog|title/.test(s))return 2;
  return 0;
 }
@@ -42,27 +69,40 @@ export function courseURL(value){
  }catch{return null;}
 }
 export function matchCourseIndex(rows, query){
- const terms=tokens(query), positionTerms=terms.filter(t=>!['open','guard','standing','seated','sitting','kneeling','opponent','sweep','submission','entry','gi','nogi','transition','drill','drills','options','attacks','attack','both'].includes(t));
- if(!terms.length)return {matches:[],groups:[],top:[]};
+ const terms=tokens(query),anchors=topicNames(query),requested=facets(query);
+ const plainTerms=terms.filter(t=>!BUFFER_WORDS.has(t));
+ const pathParts=anchors.length===2&&!/\b(?:or|and|versus|vs)\b/.test(norm(query))
+  ? query.match(/^\s*(.*?)\s+(?:to|into)\s+(.+?)\s*$/i) : null;
+ const strictPath=!!pathParts&&topicNames(pathParts[1]).length>0&&topicNames(pathParts[2]).length>0;
+ const requestedTime=val(query).match(/\b\d{1,3}:\d{2}(?::\d{2})?\b/)?.[0]||'';
+ if(!terms.length&&!requestedTime)return {matches:[],groups:[],top:[]};
  const seen=new Set();
  const matches=rows.flatMap(row=>{
   const id=val(row.lesson_id), title=val(row.segment)||val(row.chapter)||val(row.course);
   if(!id||!title||seen.has(id))return [];
-  const important=tokens([row.position,row.chapter,row.segment,row.search_terms].join(' '));
+  const primary=[row.position,row.chapter,row.segment,row.search_terms].join(' ');
+  const important=tokens(primary);
   const broad=tokens([row.course,row.instructor,row.opponent_posture,row.technique_type,row.gi_no_gi,row.teaching_summary].join(' '));
   const hits=terms.filter(t=>important.includes(t)||broad.includes(t));
-  if(!hits.length||(positionTerms.length&&!positionTerms.some(t=>hits.includes(t))))return [];
+  const foundTopics=topicNames(primary), foundFacets=facets([primary,row.technique_type].join(' '));
+  const anchorHits=anchors.filter(t=>foundTopics.includes(t));
+  const facetHits=requested.filter(t=>foundFacets.includes(t));
+  const timeHit=!!requestedTime&&val(row.start_time)===requestedTime;
+  if(requestedTime&&!timeHit)return [];
+  if(anchors.length&&(!anchorHits.length||(strictPath&&anchorHits.length<anchors.length)))return [];
+  if(requested.length&&!facetHits.length)return [];
+  if(!anchors.length&&!requested.length&&!timeHit&&(!hits.length||(plainTerms.length&&!plainTerms.some(t=>hits.includes(t)))))return [];
   seen.add(id);
   const rank=evidenceRank(row.evidence_level);
-  const score=hits.reduce((sum,t)=>sum+(important.includes(t)?4:1),0);
+  const score=hits.reduce((sum,t)=>sum+(important.includes(t)?4:1),0)+anchorHits.length*12+facetHits.length*8;
   return [{id,title,row,rank,score,postures:postures(row.opponent_posture),types:types(row.technique_type),href:courseURL(row.source_url)}];
- }).sort((a,b)=>Number(b.rank>0)-Number(a.rank>0)||b.score-a.score||b.rank-a.rank||a.id.localeCompare(b.id));
+ }).sort((a,b)=>Number(b.rank>=2)-Number(a.rank>=2)||Number(b.rank>0)-Number(a.rank>0)||b.score-a.score||b.rank-a.rank||a.id.localeCompare(b.id));
  const groups=Object.entries(labels).flatMap(([p,posture])=>Object.entries(kinds).flatMap(([k,type])=>{
   const results=matches.filter(m=>m.postures.includes(p)&&m.types.includes(k));
   return results.length?[{posture,type,results}]:[];
  }));
  // Never present unreviewed or unlinked rows as a top pick.
- const candidates=matches.filter(m=>m.rank>0&&m.href);
+ const candidates=matches.filter(m=>m.rank>=2&&m.href);
  const top=candidates.slice(0,1);
  if(top.length){
   const other=top[0].postures.length===1&&top[0].postures[0]!=='other'
