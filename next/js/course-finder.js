@@ -188,7 +188,7 @@ export function initCourseFinder({authorize,readIndex,readReviewed}){
   const query=input.value.trim();
   if(!tokens(query).length){status.textContent='Enter a specific topic, such as butterfly guard.';return;}
   button.disabled=true;input.readOnly=true;output.replaceChildren();
-  status.textContent='Reading the private course index from Google Sheets…';
+  status.textContent='Reading the course index from Google Sheets…';
   try{
    await authorize();
    const [baseline,supplement]=await Promise.allSettled([
@@ -205,7 +205,7 @@ export function initCourseFinder({authorize,readIndex,readReviewed}){
     catch{reviewedUnavailable=true;}
    }
    const results=matchCourseIndex(rows,query);
-   status.textContent=results.matches.length+' matching lesson'+(results.matches.length===1?'':'s')+' across '+rows.length+' indexed rows. This searches the private index, not your entire subscription account.'+(reviewedUnavailable?' Reviewed lesson notes could not be loaded; results are from the course index only.':'');
+   status.textContent=results.matches.length+' matching lesson'+(results.matches.length===1?'':'s')+' across '+rows.length+' indexed rows. This searches the course index, not your entire subscription account.'+(reviewedUnavailable?' Reviewed lesson notes could not be loaded; results are from the course index only.':'');
    if(!results.matches.length){output.append(el('p','No matching lessons are indexed yet. Try a shorter topic.'));return;}
    if(results.top.length){output.append(el('h3','Start here'),...results.top.map(card));}
    else output.append(el('p','No linked, ranked picks yet. Review the indexed matches below.'));
@@ -216,7 +216,7 @@ export function initCourseFinder({authorize,readIndex,readReviewed}){
    output.append(all);
   }catch(error){
    const message=String(error?.message||'Unable to read the sheet.');
-   status.textContent='Could not load the private course index. Check the Google connection and that the course_index tab is ready. '+message;
+   status.textContent='Could not load the course index. Check the Google connection and that the course_index tab is ready. '+message;
   }finally{button.disabled=false;input.readOnly=false;}
  });
 }
