@@ -26,3 +26,26 @@ test('accepts specific HTTPS source paths, never bare URLs or nonvideo YouTube p
  assert.equal(courseURL('https://youtu.be/-p4MDd1PEQk?t=12'),'https://youtu.be/-p4MDd1PEQk?t=12');
  assert.equal(courseURL(source_url),source_url);
 });
+
+test('anchor and named outcomes are not generic alternatives; explicit outcome alternatives work',()=>{
+ const rows=[
+  row({lesson_id:'fake',chapter:'Mount armbar',segment:'',position:'mount',technique_type:'submission'}),
+  row({lesson_id:'real',chapter:'Butterfly armbar',segment:'',technique_type:'submission'}),
+  row({lesson_id:'triangle',chapter:'Butterfly triangle',segment:'',technique_type:'submission'}),
+  row({lesson_id:'sweep'})
+ ];
+ assert.deepEqual(matchCourseIndex(rows,'armbar from butterfly').matches.map(m=>m.id),['real']);
+ assert.deepEqual(new Set(matchCourseIndex(rows,'armbar or triangle from butterfly').matches.map(m=>m.id)),new Set(['real','triangle']));
+});
+test('distinguishes full X from SLX, exact times, and unproven transitions in caveats',()=>{
+ const rows=[
+  row({lesson_id:'full',chapter:'Butterfly Guard. To X-Guard',segment:'',position:'butterfly; X-Guard',start_time:'35:37'}),
+  row({lesson_id:'single',chapter:'Butterfly Guard to Single Leg X',segment:'',position:'butterfly; SLX'}),
+  row({lesson_id:'catalog',chapter:'Publisher segment',segment:'',position:'other',start_time:'35:37',evidence_level:'Publisher outline locator'}),
+  row({lesson_id:'caveat',chapter:'Full X Guard',segment:'',position:'x-guard',teaching_summary:'Not necessarily a butterfly entry.'})
+ ];
+ assert.deepEqual(matchCourseIndex(rows,'butterfly to X-guard').matches.map(m=>m.id),['full']);
+ assert.deepEqual(matchCourseIndex(rows,'35:37').matches.map(m=>m.id),['full','catalog']);
+ assert.deepEqual(matchCourseIndex(rows,'35:37').top.map(m=>m.id),['full']);
+ assert.deepEqual(matchCourseIndex(rows,'SLX').matches.map(m=>m.id),['single']);
+});
